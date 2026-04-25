@@ -2,11 +2,11 @@ package gormx
 
 import (
 	"context"
+	"fmt"
 	"go/ast"
 	"reflect"
 	"strings"
 
-	"github.com/pkg/errors"
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 	"gorm.io/gorm/utils"
@@ -24,8 +24,9 @@ func NewBaseRepo[T any](db *gorm.DB) BaseRepo[T] {
 	b := BaseRepo[T]{
 		GormDB: db,
 	}
-	var m T
-	b.StructName = reflect.ValueOf(m).Type().Name()
+	if t := modelType[T](); t != nil {
+		b.StructName = t.Name()
+	}
 	b.PrimaryKey = b.parsePrimaryKey()
 	return b
 }
@@ -48,40 +49,47 @@ func (b *BaseRepo[T]) InTx(ctx context.Context, fn func(ctx context.Context) err
 }
 
 func (b *BaseRepo[T]) parsePrimaryKey() string {
-	var m T
-	return recursiveParsePrimaryKey(reflect.ValueOf(m))
+	return recursiveParsePrimaryKey(modelType[T]())
 }
 
-func recursiveParsePrimaryKey(reflectValue reflect.Value) string {
-	reflectType := IndirectType(reflectValue.Type())
-	var hasId bool
-	for i := 0; i < reflectType.NumField(); i++ {
-		if fieldStruct := reflectType.Field(i); ast.IsExported(fieldStruct.Name) {
-			if fieldStruct.Anonymous {
-				res := recursiveParsePrimaryKey(reflectValue.Field(i))
-				if res != "" {
-					return res
-				}
-			} else {
-				tagSetting := schema.ParseTagSetting(fieldStruct.Tag.Get("gorm"), ";")
+func recursiveParsePrimaryKey(t reflect.Type) string {
+	t = IndirectType(t)
+	if t == nil {
+		return ""
+	}
+	if t.Kind() != reflect.Struct {
+		return ""
+	}
 
-				// 数据库字段名
-				columnName := tagSetting["COLUMN"]
-				if columnName == "" {
-					columnName = schema.NamingStrategy{}.ColumnName("", fieldStruct.Name)
-				}
+	hasID := false
+	for i := range t.NumField() {
+		field := t.Field(i)
+		if !ast.IsExported(field.Name) {
+			continue
+		}
 
-				if utils.CheckTruth(tagSetting["PRIMARYKEY"], tagSetting["PRIMARY_KEY"]) {
-					return columnName
-				}
-
-				if columnName == "id" {
-					hasId = true
-				}
+		if field.Anonymous {
+			if res := recursiveParsePrimaryKey(field.Type); res != "" {
+				return res
 			}
+			continue
+		}
+
+		tagSetting := schema.ParseTagSetting(field.Tag.Get("gorm"), ";")
+		columnName := tagSetting["COLUMN"]
+		if columnName == "" {
+			columnName = schema.NamingStrategy{}.ColumnName("", field.Name)
+		}
+
+		if utils.CheckTruth(tagSetting["PRIMARYKEY"], tagSetting["PRIMARY_KEY"]) {
+			return columnName
+		}
+
+		if columnName == "id" {
+			hasID = true
 		}
 	}
-	if hasId {
+	if hasID {
 		return "id"
 	}
 	return ""
@@ -90,7 +98,7 @@ func recursiveParsePrimaryKey(reflectValue reflect.Value) string {
 // Insert 插入单条记录
 func (b *BaseRepo[T]) Insert(ctx context.Context, m *T) (err error) {
 	if err = b.withTransactionCtx(ctx).Create(m).Error; err != nil {
-		err = errors.Wrapf(err, "db: insert %s error, param: %+v", b.StructName, m)
+		err = fmt.Errorf("db: insert %s error, param: %+v: %w", b.StructName, m, err)
 	}
 	return
 }
@@ -100,7 +108,7 @@ func (b *BaseRepo[T]) Insert(ctx context.Context, m *T) (err error) {
 func (b *BaseRepo[T]) BatchInsert(ctx context.Context, m []*T, batchSize int) (int64, error) {
 	tx := b.withTransactionCtx(ctx).CreateInBatches(m, batchSize)
 	if tx.Error != nil {
-		return 0, errors.Wrapf(tx.Error, "db: batch insert %s error, param: %+v", b.StructName, m)
+		return 0, fmt.Errorf("db: batch insert %s error, param: %+v: %w", b.StructName, m, tx.Error)
 	}
 	return tx.RowsAffected, nil
 }
@@ -112,7 +120,7 @@ func (b *BaseRepo[T]) DeleteByPK(ctx context.Context, pks any) (int64, error) {
 		b.PrimaryKey: pks,
 	}).Delete(&m)
 	if err := tx.Error; err != nil {
-		return 0, errors.Wrapf(err, "db: delete %s by pks error, pks: %v", b.StructName, pks)
+		return 0, fmt.Errorf("db: delete %s by pks error, pks: %v: %w", b.StructName, pks, err)
 	}
 	return tx.RowsAffected, nil
 }
@@ -125,7 +133,7 @@ func (b *BaseRepo[T]) DeleteByMap(ctx context.Context, condition map[string]any)
 	var m T
 	tx := b.withTransactionCtx(ctx).Where(c).Delete(&m)
 	if err := tx.Error; err != nil {
-		return 0, errors.Wrapf(err, "db: delete %s by map error, condition: %v", b.StructName, condition)
+		return 0, fmt.Errorf("db: delete %s by map error, condition: %v: %w", b.StructName, condition, err)
 	}
 	return tx.RowsAffected, nil
 }
@@ -134,7 +142,7 @@ func (b *BaseRepo[T]) DeleteByMap(ctx context.Context, condition map[string]any)
 func (b *BaseRepo[T]) UpdateByPK(ctx context.Context, t *T) (int64, error) {
 	tx := b.withTransactionCtx(ctx).Model(t).Updates(t)
 	if err := tx.Error; err != nil {
-		return 0, errors.Wrapf(err, "db: update %s by pk error, param: %+v", b.StructName, t)
+		return 0, fmt.Errorf("db: update %s by pk error, param: %+v: %w", b.StructName, t, err)
 	}
 	return tx.RowsAffected, nil
 }
@@ -165,22 +173,28 @@ func (b *BaseRepo[T]) UpdateByMap(ctx context.Context, condition map[string]any,
 	var m T
 	tx := b.withTransactionCtx(ctx).Model(&m).Where(c).Updates(updateData)
 	if err := tx.Error; err != nil {
-		return 0, errors.Wrapf(err, "db: update %s by map error, condition: %v, updateData: %v", b.StructName, c, updateData)
+		return 0, fmt.Errorf("db: update %s by map error, condition: %v, updateData: %v: %w", b.StructName, c, updateData, err)
 	}
 	return tx.RowsAffected, nil
 }
 
 func (b *BaseRepo[T]) deleteAutoTime(updateData map[string]any) {
-	var m T
-	b.recursiveDeleteAutoTime(reflect.ValueOf(m), updateData)
+	b.recursiveDeleteAutoTime(modelType[T](), updateData)
 }
 
-func (b *BaseRepo[T]) recursiveDeleteAutoTime(v reflect.Value, updateData map[string]any) {
-	t := IndirectType(v.Type())
-	for i := 0; i < t.NumField(); i++ {
+func (b *BaseRepo[T]) recursiveDeleteAutoTime(t reflect.Type, updateData map[string]any) {
+	t = IndirectType(t)
+	if t == nil {
+		return
+	}
+	if t.Kind() != reflect.Struct {
+		return
+	}
+
+	for i := range t.NumField() {
 		field := t.Field(i)
 		if field.Anonymous {
-			b.recursiveDeleteAutoTime(v.Field(i), updateData)
+			b.recursiveDeleteAutoTime(field.Type, updateData)
 		} else {
 			tag := field.Tag.Get("gorm")
 			autoCreateTime := strings.Contains(tag, "autoCreateTime") &&
@@ -190,6 +204,12 @@ func (b *BaseRepo[T]) recursiveDeleteAutoTime(v reflect.Value, updateData map[st
 				!strings.Contains(tag, "autoUpdateTime:false")
 			if autoCreateTime || autoUpdateTime {
 				delete(updateData, field.Name)
+				delete(updateData, Camel2Snake(field.Name))
+
+				tagSetting := schema.ParseTagSetting(field.Tag.Get("gorm"), ";")
+				if columnName := tagSetting["COLUMN"]; columnName != "" {
+					delete(updateData, columnName)
+				}
 			}
 		}
 	}
@@ -222,7 +242,7 @@ func (b *BaseRepo[T]) selectOne(ctx context.Context, condition any) (*T, error) 
 		return nil, nil
 	}
 	if len(res) > 1 {
-		return nil, errors.Errorf("db: select one %s error, result must be one, now it is %d, condition %+v", b.StructName, len(res), condition)
+		return nil, fmt.Errorf("db: select one %s error, result must be one, now it is %d, condition %+v", b.StructName, len(res), condition)
 	}
 	return res[0], err
 }
@@ -264,7 +284,7 @@ func (b *BaseRepo[T]) _select(ctx context.Context, condition any) ([]*T, error) 
 		res []*T
 	)
 	if err := b.withTransactionCtx(ctx).Model(&m).Where("deleted !=?", Deleted).Where(condition).Find(&res).Error; err != nil {
-		return nil, errors.Wrapf(err, "db: select %s error, condition: %+v", b.StructName, condition)
+		return nil, fmt.Errorf("db: select %s error, condition: %+v: %w", b.StructName, condition, err)
 	}
 	return res, nil
 }
@@ -283,7 +303,7 @@ func (b *BaseRepo[T]) ListPage(_ context.Context, query *gorm.DB, page *PagePara
 	query = query.Where("deleted !=?", Deleted)
 	if page != nil {
 		if err := query.Count(&total).Error; err != nil {
-			return nil, 0, errors.Wrapf(err, "db: select count %s error", b.StructName)
+			return nil, 0, fmt.Errorf("db: select count %s error: %w", b.StructName, err)
 		}
 	}
 	var orders []string
@@ -294,7 +314,7 @@ func (b *BaseRepo[T]) ListPage(_ context.Context, query *gorm.DB, page *PagePara
 		}
 	}
 	if err := query.Find(&res).Error; err != nil {
-		return nil, 0, errors.Wrapf(err, "db: select %s error, orders: %s", b.StructName, strings.Join(orders, ","))
+		return nil, 0, fmt.Errorf("db: select %s error, orders: %s: %w", b.StructName, strings.Join(orders, ","), err)
 	}
 	if total == 0 {
 		total = int64(len(res))
@@ -310,7 +330,7 @@ func (b *BaseRepo[T]) PageSelect(ctx context.Context, page *PageParam, query any
 	)
 	if page != nil {
 		if err := b.withTransactionCtx(ctx).Model(&m).Where("deleted !=?", Deleted).Where(query, args...).Count(&total).Error; err != nil {
-			return nil, 0, errors.Wrapf(err, "db: select count %s error, query: %+v, args: %+v", b.StructName, query, args)
+			return nil, 0, fmt.Errorf("db: select count %s error, query: %+v, args: %+v: %w", b.StructName, query, args, err)
 		}
 	}
 	q := b.withTransactionCtx(ctx).Model(&m).Where("deleted !=?", Deleted).Where(query, args...)
@@ -321,7 +341,7 @@ func (b *BaseRepo[T]) PageSelect(ctx context.Context, page *PageParam, query any
 		}
 	}
 	if err := q.Find(&res).Error; err != nil {
-		return nil, 0, errors.Wrapf(err, "db: select %s error, query: %+v, args: %+v", b.StructName, query, args)
+		return nil, 0, fmt.Errorf("db: select %s error, query: %+v, args: %+v: %w", b.StructName, query, args, err)
 	}
 	if total == 0 {
 		total = int64(len(res))
