@@ -1,3 +1,4 @@
+// Package gormx 提供基于 GORM 的泛型仓储封装。
 package gormx
 
 import (
@@ -12,6 +13,7 @@ import (
 	"gorm.io/gorm/utils"
 )
 
+// BaseRepo 是面向单个模型类型的通用仓储。
 type BaseRepo[T any] struct {
 	GormDB *gorm.DB
 	// 泛型参数代表的struct名称，例如：BaseRepo[Pop]
@@ -62,8 +64,7 @@ func recursiveParsePrimaryKey(t reflect.Type) string {
 	}
 
 	hasID := false
-	for i := range t.NumField() {
-		field := t.Field(i)
+	for field := range t.Fields() {
 		if !ast.IsExported(field.Name) {
 			continue
 		}
@@ -191,8 +192,7 @@ func (b *BaseRepo[T]) recursiveDeleteAutoTime(t reflect.Type, updateData map[str
 		return
 	}
 
-	for i := range t.NumField() {
-		field := t.Field(i)
+	for field := range t.Fields() {
 		if field.Anonymous {
 			b.recursiveDeleteAutoTime(field.Type, updateData)
 		} else {
@@ -289,12 +289,14 @@ func (b *BaseRepo[T]) _select(ctx context.Context, condition any) ([]*T, error) 
 	return res, nil
 }
 
+// PageParam 是分页查询参数。
 type PageParam struct {
 	PageNo   int32
 	PageSize int32
 	OrderBy  string
 }
 
+// ListPage 使用调用方传入的 GORM 查询对象执行分页查询。
 func (b *BaseRepo[T]) ListPage(_ context.Context, query *gorm.DB, page *PageParam) ([]*T, int32, error) {
 	var (
 		total int64
@@ -319,9 +321,14 @@ func (b *BaseRepo[T]) ListPage(_ context.Context, query *gorm.DB, page *PagePara
 	if total == 0 {
 		total = int64(len(res))
 	}
-	return res, int32(total), nil
+	total32, err := int64ToInt32(total)
+	if err != nil {
+		return nil, 0, fmt.Errorf("db: select %s total overflow: %w", b.StructName, err)
+	}
+	return res, total32, nil
 }
 
+// PageSelect 使用查询条件和分页参数执行分页查询。
 func (b *BaseRepo[T]) PageSelect(ctx context.Context, page *PageParam, query any, args ...any) ([]*T, int32, error) {
 	var (
 		m     T
@@ -346,14 +353,19 @@ func (b *BaseRepo[T]) PageSelect(ctx context.Context, page *PageParam, query any
 	if total == 0 {
 		total = int64(len(res))
 	}
-	return res, int32(total), nil
+	total32, err := int64ToInt32(total)
+	if err != nil {
+		return nil, 0, fmt.Errorf("db: select %s total overflow: %w", b.StructName, err)
+	}
+	return res, total32, nil
 }
 
+// Camel2Snake 将驼峰命名转换为下划线命名。
 func Camel2Snake(s string) string {
 	data := make([]byte, 0, len(s)*2)
 	j := false
 	num := len(s)
-	for i := 0; i < num; i++ {
+	for i := range num {
 		d := s[i]
 		// or通过ASCII码进行大小写的转化
 		// 65-90（A-Z），97-122（a-z）
@@ -368,4 +380,17 @@ func Camel2Snake(s string) string {
 	}
 	// ToLower把大写字母统一转小写
 	return strings.ToLower(string(data[:]))
+}
+
+func int64ToInt32(v int64) (int32, error) {
+	const minInt32 = -1 << 31
+	const maxInt32 = int64(1<<31 - 1)
+	if v < minInt32 {
+		return 0, fmt.Errorf("%d is below int32 min %d", v, minInt32)
+	}
+	if v > maxInt32 {
+		return 0, fmt.Errorf("%d exceeds int32 max %d", v, maxInt32)
+	}
+	//nolint:gosec // 上面已经完整检查 int32 的取值范围。
+	return int32(v), nil
 }
