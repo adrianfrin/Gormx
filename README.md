@@ -1,37 +1,70 @@
-**GORMx - A Generic ORM Extension for GORM**
+# GORMx
 
-[中文文档](https://github.com/flandersRin/Gormx/blob/master/doc/README.md)
+[![Go Reference](https://pkg.go.dev/badge/github.com/flandersRin/gormx.svg)](https://pkg.go.dev/github.com/flandersRin/gormx)
 
-GORMx is a comprehensive wrapper for GORM that provides generic repository pattern implementations and additional utility functions. It helps to simplify common database operations like CRUD, batch processing, and pagination, reducing boilerplate code. This repository is designed to boost productivity for developers who frequently use GORM in their Go projects.
+GORMx is a small generic repository layer for [GORM](https://gorm.io/). It keeps common CRUD, batch insert, pagination, transaction, and soft-delete queries in one reusable place while still letting callers use GORM directly for custom queries.
 
-#### Key Features:
-- Generic Repository: Implements the repository pattern for any struct type.
-- Enhanced CRUD Operations: Supports single and batch inserts, updates, and deletions by primary key or custom conditions.
-- Pagination: Provides paginated query support.
-- Soft Delete: Supports soft delete with a custom deletion marker.
-- Flexible Query Building: Converts struct field names between camelCase and snake_case automatically.
+中文文档：[doc/README.md](doc/README.md)
 
-#### Installation:
+## Requirements
+
+- Go 1.26.2 or later
+- GORM v1.31.1 or later
+
+## Installation
+
 ```bash
 go get github.com/flandersRin/gormx
 ```
 
-#### Usage:
-1. **Basic CRUD**:
-   ```go
-   repo := NewBaseRepo[YourStruct](data)
-   repo.Insert(ctx, &yourStruct)
-   repo.SelectOneByPK(ctx, primaryKey)
-   ```
+## Quick Start
 
-2. **Batch Insert**:
-   ```go
-   repo.BatchInsert(ctx, []*YourStruct{&obj1, &obj2}, 100)
-   ```
+```go
+type User struct {
+	ID      uint64 `gorm:"column:id;primaryKey"`
+	Name    string `gorm:"column:name"`
+	Deleted int8   `gorm:"column:deleted"`
+}
 
-3. **Delete by Primary Key**:
-   ```go
-   repo.DeleteByPK(ctx, primaryKey)
-   ```
+repo := gormx.NewBaseRepo[User](db)
 
-Check out the [documentation](docs/README.md) for more usage examples. In the `docs/` folder, include a detailed breakdown of each method, with examples in both English and Chinese.
+if err := repo.Insert(ctx, &User{Name: "Alice"}); err != nil {
+	return err
+}
+
+user, err := repo.SelectOneByPK(ctx, 1)
+if err != nil {
+	return err
+}
+```
+
+## Features
+
+- Generic repository for model structs.
+- Insert, batch insert, delete, update, select, and paginated select helpers.
+- Transaction helper that passes one transaction through `context.Context`.
+- Primary-key detection from GORM tags, with `id` as the default fallback.
+- Soft-delete filtering for models using the built-in `Deleted` marker.
+- No external logging or error-wrapping libraries. Error wrapping uses the Go standard library.
+
+## Transactions
+
+```go
+err := repo.InTx(ctx, func(ctx context.Context) error {
+	if err := repo.Insert(ctx, &User{Name: "Alice"}); err != nil {
+		return err
+	}
+	_, err := repo.UpdateByPKWithMap(ctx, 1, map[string]any{"Name": "Alice Lee"})
+	return err
+})
+```
+
+## Validation
+
+```bash
+go test ./...
+```
+
+## License
+
+MIT

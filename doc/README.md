@@ -1,41 +1,124 @@
-**GORMx - GORM 泛型封装扩展库**
+# GORMx 中文文档
 
-GORMx 是一个 GORM 的封装库，提供了通用的仓储模式实现和其他实用功能。通过减少样板代码，简化了常见的数据库操作，如增删改查、批量处理和分页查询。此仓库旨在提高使用
-GORM 开发 Go 项目的开发者的生产力。
+GORMx 是一个基于 GORM 的泛型仓储封装。它把常见的新增、批量新增、删除、更新、查询、分页和事务操作放到一个通用结构里，减少业务代码里的重复数据库操作。
 
-#### 主要功能:
+英文文档：[README.md](../README.md)
 
-- 通用 CRUD 模式: 为任意结构体类型实现基本的 CRUD 存储模式。
-- 增强的 CRUD 操作: 支持通过主键或自定义条件进行单个或批量的插入、更新和删除。
-- 分页查询: 提供分页查询支持。
-- 软删除: 支持带有自定义删除标记的软删除功能。
-- 灵活的查询构建: 自动在驼峰命名和下划线命名之间转换字段名。
+## 环境要求
 
-#### 安装:
+- Go 1.26.2 或更高版本
+- GORM v1.31.1 或更高版本
+
+## 安装
 
 ```bash
 go get github.com/flandersRin/gormx
 ```
 
-#### 使用示例:
+## 快速开始
 
-1. **基础 CRUD**:
-   ```go
-   repo := NewBaseRepo[YourStruct](data)
-   repo.Insert(ctx, &yourStruct)
-   repo.SelectOneByPK(ctx, primaryKey)
-   ```
+```go
+type User struct {
+	ID      uint64 `gorm:"column:id;primaryKey"`
+	Name    string `gorm:"column:name"`
+	Deleted int8   `gorm:"column:deleted"`
+}
 
-2. **批量插入**:
-   ```go
-   repo.BatchInsert(ctx, []*YourStruct{&obj1, &obj2}, 100)
-   ```
+repo := gormx.NewBaseRepo[User](db)
 
-3. **通过主键删除**:
-   ```go
-   repo.DeleteByPK(ctx, primaryKey)
-   ```
+if err := repo.Insert(ctx, &User{Name: "Alice"}); err != nil {
+	return err
+}
 
-查看更多使用示例，请参阅[文档](docs/README.md)。
+user, err := repo.SelectOneByPK(ctx, 1)
+if err != nil {
+	return err
+}
+```
 
----
+## 主要能力
+
+- 为结构体模型提供通用仓储。
+- 支持单条新增、批量新增、删除、更新、查询和分页查询。
+- 支持事务方法，事务上下文会自动传给同一次调用里的仓储方法。
+- 自动识别 GORM 主键标签，没有主键标签时默认使用 `id` 字段。
+- 查询默认过滤内置的软删除标记。
+- 不引入额外日志库，也不再依赖第三方错误包装库，错误包装使用 Go 标准库。
+
+## 常用方法
+
+### 新增
+
+```go
+err := repo.Insert(ctx, &User{Name: "Alice"})
+```
+
+### 批量新增
+
+```go
+rows, err := repo.BatchInsert(ctx, []*User{
+	{Name: "Alice"},
+	{Name: "Bob"},
+}, 100)
+```
+
+### 按主键查询
+
+```go
+user, err := repo.SelectOneByPK(ctx, 1)
+```
+
+### 按条件查询
+
+```go
+users, err := repo.SelectByMap(ctx, map[string]any{
+	"Name": "Alice",
+})
+```
+
+条件里的字段名可以写成驼峰形式，内部会转换成下划线形式。
+
+### 按主键更新
+
+```go
+rows, err := repo.UpdateByPKWithMap(ctx, 1, map[string]any{
+	"Name": "Alice Lee",
+})
+```
+
+更新数据里如果包含自动创建时间或自动更新时间字段，会自动移除，避免手动覆盖数据库维护的时间。
+
+### 分页查询
+
+```go
+users, total, err := repo.PageSelect(ctx, &gormx.PageParam{
+	PageNo:   1,
+	PageSize: 20,
+	OrderBy:  "id desc",
+}, "name like ?", "%Alice%")
+```
+
+### 事务
+
+```go
+err := repo.InTx(ctx, func(ctx context.Context) error {
+	if err := repo.Insert(ctx, &User{Name: "Alice"}); err != nil {
+		return err
+	}
+
+	_, err := repo.UpdateByPKWithMap(ctx, 1, map[string]any{
+		"Name": "Alice Lee",
+	})
+	return err
+})
+```
+
+## 代码检查
+
+```bash
+go test ./...
+```
+
+## 开源协议
+
+MIT

@@ -3,31 +3,43 @@ package gormx
 import "reflect"
 
 func Indirect(reflectValue reflect.Value) reflect.Value {
-	for reflectValue.Kind() == reflect.Ptr {
+	for reflectValue.IsValid() && reflectValue.Kind() == reflect.Ptr && !reflectValue.IsNil() {
 		reflectValue = reflectValue.Elem()
 	}
 	return reflectValue
 }
 
 func IndirectType(reflectType reflect.Type) reflect.Type {
+	if reflectType == nil {
+		return nil
+	}
 	for reflectType.Kind() == reflect.Ptr || reflectType.Kind() == reflect.Slice {
 		reflectType = reflectType.Elem()
 	}
 	return reflectType
 }
 
+func modelType[T any]() reflect.Type {
+	var m T
+	return IndirectType(reflect.TypeOf(m))
+}
+
 // Interface2Array 将 interface{} 转换为 []interface{}
 // s 可以是一个数组或者单个元素
 func Interface2Array(s any) []any {
-	var arr []any
-
 	v := Indirect(reflect.ValueOf(s))
-	if v.Kind() == reflect.Slice {
-		for i := 0; i < v.Len(); i++ {
-			arr = append(arr, v.Index(i).Interface())
-		}
-	} else {
-		arr = append(arr, v.Interface())
+	if !v.IsValid() {
+		return nil
 	}
+
+	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
+		return []any{v.Interface()}
+	}
+
+	arr := make([]any, 0, v.Len())
+	for i := range v.Len() {
+		arr = append(arr, v.Index(i).Interface())
+	}
+
 	return arr
 }
