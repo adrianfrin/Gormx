@@ -2,6 +2,7 @@ package gormx
 
 import "reflect"
 
+// Indirect 解引用非空指针值。
 func Indirect(reflectValue reflect.Value) reflect.Value {
 	for reflectValue.IsValid() && reflectValue.Kind() == reflect.Ptr && !reflectValue.IsNil() {
 		reflectValue = reflectValue.Elem()
@@ -9,6 +10,7 @@ func Indirect(reflectValue reflect.Value) reflect.Value {
 	return reflectValue
 }
 
+// IndirectType 解引用指针和切片类型。
 func IndirectType(reflectType reflect.Type) reflect.Type {
 	if reflectType == nil {
 		return nil

@@ -65,3 +65,19 @@ func TestDeleteAutoTimeRemovesStructAndColumnKeys(t *testing.T) {
 		t.Fatalf("Name = %v, want %q", got, "kept")
 	}
 }
+
+func TestInt64ToInt32(t *testing.T) {
+	t.Parallel()
+
+	got, err := int64ToInt32(100)
+	if err != nil {
+		t.Fatalf("int64ToInt32 returned error: %v", err)
+	}
+	if got != 100 {
+		t.Fatalf("int64ToInt32 = %d, want 100", got)
+	}
+
+	if _, err := int64ToInt32(1 << 31); err == nil {
+		t.Fatal("int64ToInt32 overflow returned nil error")
+	}
+}
